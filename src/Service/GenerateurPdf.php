@@ -36,17 +36,70 @@ class GenerateurPdf
      */
     public function reponse(string $html, string $nomFichier, bool $telecharger = true): Response
     {
+        $dompdf = $this->dompdf();
+        $dompdf->loadHtml($html, 'UTF-8');
+        $dompdf->render();
+
+        return $this->emballer((string) $dompdf->output(), $nomFichier, $telecharger);
+    }
+
+    /**
+     * PDF au format du papier thermique : 58 mm de large, **hauteur ajustée au
+     * contenu**. Une hauteur fixe laisserait une longue bande blanche sous un
+     * rapport court — ou dérouler des mètres de papier si on l'imprime.
+     *
+     * Deux passes : la première rend le document sur une bande très haute et
+     * relève où s'arrête le `<body>` ; la seconde le rend sur une page de cette
+     * hauteur exacte. Le gabarit doit poser `@page { margin: 0 }`.
+     */
+    public function reponseTicket58(string $html, string $nomFichier, bool $telecharger = true): Response
+    {
+        $largeur = 58 / 25.4 * 72; // points PDF
+
+        $mesure = $this->dompdf();
+        $mesure->setPaper([0, 0, $largeur, self::HAUTEUR_MESURE]);
+        $bas = 0.0;
+        $mesure->setCallbacks([[
+            'event' => 'end_frame',
+            'f' => static function ($frame) use (&$bas): void {
+                if ('body' === strtolower((string) $frame->get_node()->nodeName)) {
+                    [, $y, , $h] = $frame->get_border_box();
+                    $bas = max($bas, (float) $y + (float) $h);
+                }
+            },
+        ]]);
+        $mesure->loadHtml($html, 'UTF-8');
+        $mesure->render();
+
+        // Un millimètre de marge, pour qu'un arrondi ne pousse pas la dernière
+        // ligne sur une seconde page.
+        $hauteur = min(self::HAUTEUR_MESURE, ($bas > 0 ? $bas : self::HAUTEUR_MESURE) + 72 / 25.4);
+
+        $dompdf = $this->dompdf();
+        $dompdf->setPaper([0, 0, $largeur, $hauteur]);
+        $dompdf->loadHtml($html, 'UTF-8');
+        $dompdf->render();
+
+        return $this->emballer((string) $dompdf->output(), $nomFichier, $telecharger);
+    }
+
+    /** Bande de mesure : environ 3,5 m, bien au-delà de tout rapport de caisse. */
+    private const HAUTEUR_MESURE = 10000.0;
+
+    private function dompdf(): Dompdf
+    {
         $options = new Options();
         $options->setDefaultFont('DejaVu Sans');
         $options->setIsRemoteEnabled(false);
         $options->setIsPhpEnabled(false);
         $options->setDefaultPaperSize('A4');
 
-        $dompdf = new Dompdf($options);
-        $dompdf->loadHtml($html, 'UTF-8');
-        $dompdf->render();
+        return new Dompdf($options);
+    }
 
-        $reponse = new Response((string) $dompdf->output());
+    private function emballer(string $contenu, string $nomFichier, bool $telecharger): Response
+    {
+        $reponse = new Response($contenu);
         $reponse->headers->set('Content-Type', 'application/pdf');
         $reponse->headers->set('Content-Disposition', $reponse->headers->makeDisposition(
             $telecharger ? 'attachment' : 'inline',

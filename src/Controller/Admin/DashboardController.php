@@ -10,8 +10,11 @@ use App\Repository\SessionCaisseRepository;
 use App\Repository\UtilisateurRepository;
 use App\Repository\VenteRepository;
 use App\Security\Permission;
+use App\Service\AlerteStockService;
 use App\Service\AuditLogger;
+use App\Service\CalculateurCoutMatiere;
 use App\Service\ChiffreCaisseService;
+use App\Service\GenerateurPdf;
 use App\Service\SessionCaisseService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -38,10 +41,11 @@ class DashboardController extends AbstractController
      *   l'exploitante. Aucun chiffre sur trente jours ne lui est calculé ni
      *   envoyé ; sans caisse ouverte, il n'y a rien à lire.
      */
-    public function index(Connection $connexion, ArticleRepository $articles, ChiffreCaisseService $chiffreCaisse): Response
+    public function index(Connection $connexion, ArticleRepository $articles, ChiffreCaisseService $chiffreCaisse, AlerteStockService $alertes): Response
     {
         $dirigeante = $this->isGranted('ROLE_DIRIGEANTE');
-        $matieresAlerte = (int) $connexion->fetchOne('SELECT COUNT(*) FROM matiere_premiere WHERE stock_actuel < stock_mini');
+        // Articles suivis de la boutique et produits du magasin au seuil.
+        $matieresAlerte = $alertes->nombre();
 
         $caisse = $chiffreCaisse->courant();
         if (!$dirigeante && null !== $caisse && !$caisse->ouverte) {
@@ -127,7 +131,7 @@ class DashboardController extends AbstractController
     // Coûts matières et marges par fiche technique : donnée de gestion.
     #[Route('/production', name: 'admin_production', methods: ['GET'])]
     #[IsGranted(Permission::ARTICLE_VOIR_COUT)]
-    public function production(Request $request, FicheTechniqueRepository $fiches): Response
+    public function production(Request $request, FicheTechniqueRepository $fiches, CalculateurCoutMatiere $calculateur): Response
     {
         $page = $fiches->avecMatieres(
             $request->query->getInt('page', 1),
@@ -136,11 +140,10 @@ class DashboardController extends AbstractController
 
         $lignes = [];
         foreach ($page->items as $fiche) {
-            $coutMatieres = 0;
-            foreach ($fiche->getLignes() as $ligne) {
-                $coutMatieres += intdiv($ligne->getMatierePremiere()->getCoutMoyenPondere() * $ligne->getQuantite(), 1000);
-            }
+            // Même calcul que la fiche et la liste des articles : coût moyen du
+            // magasin, majoré du taux de perte de chaque ligne.
             $article = $fiche->getArticle();
+            $coutMatieres = $calculateur->calculer($article)->coutRevient;
             $lignes[] = [
                 'article' => $article,
                 'composants' => \count($fiche->getLignes()),
@@ -175,6 +178,27 @@ class DashboardController extends AbstractController
     public function cloture(SessionCaisse $session, SessionCaisseService $service): Response
     {
         return $this->render('admin/cloture.html.twig', ['rapport' => $service->rapportZ($session)]);
+    }
+
+    /**
+     * Le même rapport Z en PDF 58 mm, à télécharger : à classer, à envoyer, ou
+     * à imprimer plus tard sur la tête thermique.
+     */
+    #[Route('/clotures/{id}.pdf', name: 'admin_cloture_pdf', methods: ['GET'], requirements: ['id' => '\d+'])]
+    public function cloturePdf(SessionCaisse $session, SessionCaisseService $service, GenerateurPdf $pdf): Response
+    {
+        $rapport = $service->rapportZ($session);
+        $html = $this->renderView('caisse/rapport_pdf.html.twig', ['rapport' => $rapport]);
+
+        $nom = sprintf(
+            '%s_%s_%s_caisse-%d.pdf',
+            $rapport->definitif ? 'rapport-z' : 'ticket-x',
+            $session->getOuvertureAt()->format('Y-m-d'),
+            $session->getUtilisateur()->getNom(),
+            $session->getId(),
+        );
+
+        return $pdf->reponseTicket58($html, $nom);
     }
 
     #[Route('/utilisateurs', name: 'admin_utilisateurs', methods: ['GET'])]

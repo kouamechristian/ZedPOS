@@ -9,6 +9,9 @@
     <a href="{{ path('admin_clotures') }}" class="btn btn-fantome">{{ ui.icone('retour') }} Clôtures</a>
     <a href="{{ path('app_caisse_rapport_z', {id: rapport.session.id}) }}" target="_blank"
        class="btn btn-primaire">{{ ui.icone('imprimer') }} Imprimer (58 mm)</a>
+    {# data-turbo="false" : Turbo attend du HTML, le fichier ne descendrait pas. #}
+    <a href="{{ path('admin_cloture_pdf', {id: rapport.session.id}) }}" data-turbo="false"
+       class="btn btn-secondaire">{{ ui.icone('telecharger') }} Télécharger (PDF 58 mm)</a>
 {% endblock %}
 
 {% block admin_content %}

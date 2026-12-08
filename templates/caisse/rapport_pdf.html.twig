@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ rapport.definitif ? 'Rapport Z' : 'Ticket X' }} — session {{ rapport.session.id }}</title>
+    {% import 'admin/_macros.html.twig' as fmt %}
+    {#
+        Version PDF de caisse/rapport.html.twig, pour Dompdf : même contenu, même
+        papier (58 mm, 5 mm de retrait de chaque côté — la bande que la tête
+        thermique ne couvre pas). Mise en page en tableaux : Dompdf ignore flexbox,
+        et des lignes en `flex` sortiraient empilées sans un mot.
+        La hauteur de page est calculée par GenerateurPdf::reponseTicket58().
+    #}
+    <style>
+        @page { margin: 0; }
+        * { margin: 0; padding: 0; }
+        body { font-family: 'DejaVu Sans', sans-serif; font-size: 8px; color: #000; }
+        .ticket { padding: 3mm 5mm; }
+        .center { text-align: center; }
+        .bold { font-weight: bold; }
+        .big { font-size: 10px; }
+        table { width: 100%; border-collapse: collapse; }
+        td { vertical-align: top; padding: 0.3mm 0; }
+        td.d { text-align: right; white-space: nowrap; padding-left: 1.5mm; }
+        .sep { border-top: 0.6pt solid #000; margin: 1.5mm 0; }
+        .titre-bloc { font-weight: bold; text-decoration: underline; margin-top: 1mm; }
+        .total td { font-size: 10px; font-weight: bold; }
+        .ecart { border: 1.2pt solid #000; padding: 1mm; margin-top: 1mm; }
+    </style>
+</head>
+<body>
+<div class="ticket">
+    <div class="center bold big">{{ rapport.titre }}</div>
+    <div class="sep"></div>
+
+    <div>Caissier : {{ rapport.session.utilisateur.nom }}</div>
+    <div>Session : n° {{ rapport.session.id }}</div>
+    <div>Ouverte : {{ rapport.session.ouvertureAt|date('d/m/Y H:i') }}</div>
+    {% if rapport.session.clotureAt %}
+        <div>Clôturée : {{ rapport.session.clotureAt|date('d/m/Y H:i') }}</div>
+    {% else %}
+        <div>Édité le : {{ rapport.genereA|date('d/m/Y H:i') }}</div>
+    {% endif %}
+
+    {% if not rapport.definitif %}
+        <div class="sep"></div>
+        <div class="center bold">*** SYNTHÈSE PROVISOIRE ***<br>LA CAISSE RESTE OUVERTE</div>
+    {% endif %}
+
+    <div class="sep"></div>
+    <table>
+        <tr class="total"><td>CA TOTAL</td><td class="d">{{ fmt.fcfa(rapport.caTotal) }}</td></tr>
+        <tr><td>Tickets</td><td class="d">{{ rapport.nombreTickets }}</td></tr>
+        <tr><td>Panier moyen</td><td class="d">{{ fmt.fcfa(rapport.panierMoyen) }}</td></tr>
+    </table>
+
+    <div class="sep"></div>
+    <div class="titre-bloc">Par mode de règlement</div>
+    <table>
+        {% for ligne in rapport.parReglement %}
+            <tr><td>{{ ligne.libelle }} ({{ ligne.nombre }})</td><td class="d">{{ fmt.fcfa(ligne.montant) }}</td></tr>
+        {% else %}
+            <tr><td>Aucun règlement.</td></tr>
+        {% endfor %}
+        {% if rapport.renduTotal > 0 %}
+            <tr><td>dont rendu de monnaie</td><td class="d">{{ fmt.fcfa(rapport.renduTotal) }}</td></tr>
+        {% endif %}
+    </table>
+
+    <div class="sep"></div>
+    <div class="titre-bloc">Par famille</div>
+    <table>
+        {% for ligne in rapport.parFamille %}
+            <tr><td>{{ ligne.famille }} ({{ fmt.unites(ligne.quantite) }})</td><td class="d">{{ fmt.fcfa(ligne.montant) }}</td></tr>
+        {% else %}
+            <tr><td>Aucune vente.</td></tr>
+        {% endfor %}
+    </table>
+
+    <div class="sep"></div>
+    <table>
+        <tr><td>Remises accordées ({{ rapport.remisesNombre }})</td><td class="d">− {{ fmt.fcfa(rapport.remisesMontant) }}</td></tr>
+        <tr><td>Annulations ({{ rapport.annulationsNombre }})</td><td class="d">{{ fmt.fcfa(rapport.annulationsMontant) }}</td></tr>
+    </table>
+
+    {% if rapport.mouvements|length > 0 %}
+        <div class="sep"></div>
+        <div class="titre-bloc">Dépenses et sorties</div>
+        <table>
+            {% for mouvement in rapport.mouvements %}
+                <tr>
+                    <td>{{ mouvement.libelle }}{% if mouvement.commentaire %} — {{ mouvement.commentaire }}{% endif %}</td>
+                    <td class="d">− {{ fmt.fcfa(mouvement.montant) }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+    {% endif %}
+
+    <div class="sep"></div>
+    <div class="titre-bloc">Fond de caisse</div>
+    <table>
+        <tr><td>Fond d'ouverture</td><td class="d">{{ fmt.fcfa(rapport.fondCaisse) }}</td></tr>
+        <tr><td>+ Espèces encaissées</td><td class="d">{{ fmt.fcfa(rapport.especesEncaissees) }}</td></tr>
+        <tr><td>− Dépenses</td><td class="d">{{ fmt.fcfa(rapport.depenses) }}</td></tr>
+        <tr><td>− Sorties de caisse</td><td class="d">{{ fmt.fcfa(rapport.sorties) }}</td></tr>
+        <tr class="bold"><td>= Théorique</td><td class="d">{{ fmt.fcfa(rapport.theorique) }}</td></tr>
+        {% if rapport.montantCompte is not null %}
+            <tr><td>Compté</td><td class="d">{{ fmt.fcfa(rapport.montantCompte) }}</td></tr>
+        {% endif %}
+    </table>
+
+    {% if rapport.montantCompte is not null %}
+        <div class="ecart">
+            <table>
+                <tr class="bold"><td>ÉCART</td><td class="d">{{ rapport.ecart > 0 ? '+ ' }}{{ fmt.fcfa(rapport.ecart) }}</td></tr>
+            </table>
+            <div class="center">
+                {% if rapport.ecart == 0 %}caisse juste{% elseif rapport.ecart > 0 %}excédent{% else %}manquant{% endif %}
+            </div>
+        </div>
+        {% if rapport.session.commentaireCloture %}
+            <div>Motif : {{ rapport.session.commentaireCloture }}</div>
+        {% endif %}
+    {% endif %}
+
+    <div class="sep"></div>
+    <div class="center">
+        {% if rapport.definitif %}Journée clôturée — document définitif{% else %}Ticket X — ne clôture pas la caisse{% endif %}
+    </div>
+</div>
+</body>
+</html>
